@@ -6,19 +6,20 @@ ec2_client = boto3.client('ec2')
 ssm_client = boto3.client('ssm')
 
 def list_cli_instances():
-    response = ec2_client.describe_instances(
-        Filters=[
-            {'Name': 'tag:CreatedBy', 'Values': ['platform-cli']},
-            {'Name': 'instance-state-name', 'Values': ['pending', 'running', 'stopping', 'stopped']}
-        ]
-    )
+    response = ec2_client.describe_instances()
     instances = []
     for reservation in response['Reservations']:
         for instance in reservation['Instances']:
-            instances.append({
-                'ID': instance['InstanceId'],
-                'State': instance['State']['Name']
-            })
+            state = instance['State']['Name']
+            if state in ['pending', 'running', 'stopping', 'stopped']:
+                tags = instance.get('Tags', [])
+                for tag in tags:
+                    if tag['Key'] == 'CreatedBy' and tag['Value'] == 'yaara-task-cli':
+                        instances.append({
+                            'ID': instance['InstanceId'],
+                            'State': state
+                        })
+                        break
     return instances
 
 def get_latest_ubuntu_ami():
@@ -29,8 +30,9 @@ def get_latest_ubuntu_ami():
 
 def launch_instance(instance_name):
     current_instances = list_cli_instances()
-    if len(current_instances) >= 2:
-        raise Exception("Error: Cannot create more than 2 instances created by this CLI.")
+    active_instances = [i for i in current_instances if i['State'] in ['running', 'pending']]
+    if len(active_instances) >= 2:
+        raise Exception("Error: Cannot create more than 2 active instances created by this CLI.")
     
     response = ec2_client.run_instances(
         ImageId=get_latest_ubuntu_ami(), 
@@ -41,7 +43,7 @@ def launch_instance(instance_name):
             'ResourceType': 'instance',
             'Tags': [
                 {'Key': 'Name', 'Value': instance_name},
-                {'Key': 'CreatedBy', 'Value': 'platform-cli'},
+                {'Key': 'CreatedBy', 'Value': 'yaara-task-cli'},
                 {'Key': 'Owner', 'Value': 'Yaara'}
             ]
         }]
